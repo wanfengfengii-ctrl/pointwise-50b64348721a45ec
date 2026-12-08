@@ -14,6 +14,9 @@ class Store:
         self.tables = Tables(layout)
         self.journal = Journal(layout.recovery)
         self.pending, self.sequence = restore(self.tables, self.journal)
+        # Journals whose rows are all covered by the published tables can be
+        # dropped now that recovery has finished.
+        self.journal.reconcile(self.tables.watermarks)
         layout.sync()
         self.observer = observer
         self.state = Lock()
@@ -65,13 +68,16 @@ class Store:
                 sequence = self.sequence
             if not frozen:
                 return False
+            # Seal the space journal before publishing so a crash between the
+            # two steps leaves every acknowledged row discoverable.
+            self.journal.rotate(space)
             staged = self.tables.prepare_flush(published, frozen)
             self._observe('before_publish', space)
             with self.state:
-                tip = self.tables.publish(space, staged, sequence)
+                self.tables.publish(space, staged, sequence, sequence)
                 self.pending[space].retire(frozen)
                 self._observe('after_publish', space)
-                self.journal.checkpoint(tip)
+                self.journal.checkpoint(space, self.tables.watermarks[space])
             return True
 
     def compact(self, space):
@@ -80,11 +86,14 @@ class Store:
             with self.state:
                 published = self.tables.runs(space)
                 tip = self.tables.tip
+                watermark = self.tables.watermarks[space]
             if not published:
                 return False
             staged = self.tables.prepare_compaction(published)
             self._observe('before_publish', space)
             with self.state:
-                self.tables.publish(space, staged, tip)
+                # Compaction folds only already published rows, so the
+                # published watermark for this space must not advance.
+                self.tables.publish(space, staged, tip, watermark)
                 self._observe('after_publish', space)
             return True

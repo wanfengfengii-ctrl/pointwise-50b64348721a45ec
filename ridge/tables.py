@@ -24,6 +24,10 @@ class Tables:
     def tip(self):
         return self.catalog.state.tip
 
+    @property
+    def watermarks(self):
+        return dict(self.catalog.state.watermarks)
+
     def runs(self, space):
         return self.loaded[space]
 
@@ -44,10 +48,10 @@ class Tables:
             keep += (new_run,)
         return Prepared(keep)
 
-    def publish(self, space, staged, sequence):
+    def publish(self, space, staged, sequence, watermark):
         old = self.loaded[space]
         names = tuple(run.name for run in staged.runs)
-        manifest = self.catalog.publish(space, names, sequence)
+        manifest = self.catalog.publish(space, names, sequence, watermark)
         self.loaded[space] = staged.runs
         self.repository.remove(run.name for run in old if run.name not in names)
         return manifest.tip
